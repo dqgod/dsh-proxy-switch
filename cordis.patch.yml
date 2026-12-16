@@ -1,0 +1,9 @@
+- insert:
+    - id: dsh-proxy-switch
+      name: '@dqgod/dsh-proxy-switch'
+      config:
+        enabled: false
+        mode: system
+        customUrl: ''
+        noProxy: ''
+        providers: []
