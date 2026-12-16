@@ -6,6 +6,7 @@ import { resolve } from 'node:path'
 import assert from 'node:assert/strict'
 import { createRouter } from '../lib/routes.js'
 import { probeHandler } from '../lib/probe.js'
+import { environment } from '../lib/policy.js'
 
 const fromHost = createRequire(resolve(process.argv[2]))
 const { installProxyFromEnvironment, createRouteDispatcher, proxyRouteFor } =
@@ -34,7 +35,7 @@ const router = createRouter({
   getGlobal: getGlobalDispatcher, setGlobal: setGlobalDispatcher,
 })
 const config = {
-  enabled: true, mode: 'custom', customUrl: main.url, noProxy: 'excluded.invalid',
+  enabled: true, customUrl: main.url, noProxy: 'excluded.invalid',
   providers: [
     { provider: 'one', mode: 'custom', url: special.url },
     { provider: 'two', mode: 'direct' },
@@ -65,25 +66,38 @@ try {
   assert.deepEqual(main.requests, ['default.invalid:443'])
   const handle = probeHandler({
     transport: () => undici, routeFor: proxyRouteFor, runtime: router.status,
-    readSystem: async () => ({ https: special.url }),
   })
-  async function check(mode) {
+  async function check(previewUrl) {
     const request = new Request('http://localhost/api/dsh-proxy-switch/probe', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ mode, origin: 'https://test.invalid', customUrl: main.url }),
+      body: JSON.stringify({ origin: 'https://test.invalid', previewUrl }),
     })
     return (await handle(request)).json()
   }
-  const active = await check('custom')
-  assert.equal(active.applied, true)
+  const active = await check()
+  assert.equal(active.proxied, true)
   assert.match(active.via.error, /403/)
   assert.equal(main.requests.at(-1), 'test.invalid:443')
-  assert.equal((await check('system')).applied, false)
+  assert.equal((await check(special.url)).preview, true)
   assert.equal(special.requests.at(-1), 'test.invalid:443')
   assert.equal(getGlobalDispatcher(), installed)
   await router.refresh({ enabled: false })
-  assert.equal((await check('custom')).applied, false)
-  assert.equal(main.requests.length, 3)
+  assert.equal((await check()).proxied, false)
+  assert.equal(main.requests.length, 2)
+  const undoLaunch = await installProxyFromEnvironment(environment(special.url, 'skip.invalid'), assert.fail)
+  try {
+    await router.refresh(config)
+    assert.equal((await check()).proxied, true)
+    assert.equal(main.requests.length, 3)
+    await router.refresh({ enabled: false })
+    assert.equal((await check()).proxied, true)
+    assert.equal(special.requests.length, 3)
+    assert.equal(process.env.HTTPS_PROXY, special.url)
+    assert.equal(proxyRouteFor(new URL('https://skip.invalid')).proxied, false)
+  } finally {
+    await router.close()
+    await undoLaunch()
+  }
   assert.equal(getGlobalDispatcher(), original)
   assert.equal(process.env.HTTPS_PROXY, previous)
   console.log('PASS 并发模型分流、全局代理、直连、幂等更新和环境恢复')

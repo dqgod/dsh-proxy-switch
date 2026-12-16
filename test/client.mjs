@@ -40,12 +40,12 @@ globalThis.fetch = async (url, options) => {
     assert.equal(options.method, 'POST')
     sent = JSON.parse(options.body)
     await waitForProbe
-    return Response.json({ applied, proxied: applied, proxy: sent.customUrl,
-      via, direct: sent.compare ? { error: '连接被重置', ms: 150 } : undefined })
+    return Response.json({ preview: !!sent.previewUrl, proxied: applied,
+      via, direct: sent.compare && applied ? { error: '连接被重置', ms: 150 } : undefined })
   }
   assert.equal(url.pathname, '/harness/api/dsh-proxy-switch/status')
   return fail ? new Response(null, { status: 503 }) :
-    Response.json({ state: 'active', http: 'http://local', https: 'http://local', proxied: true })
+    Response.json({ state: 'active', url: 'http://local', proxied: true })
 }
 plugin.apply({
   configForms: { get(key) { assert.equal(key, 'dsh-proxy-switch'); return form } },
@@ -69,26 +69,25 @@ try {
     header = create(createElement(components.get('conversation.session.header.utilities')))
   })
   assert.match(text(), /正在读取代理设置/)
-  await act(async () => publish({ enabled: false, mode: 'system', customUrl: '', noProxy: '', providers: [] }))
+  await act(async () => publish({ enabled: false, customUrl: '', noProxy: '', providers: [] }))
   assert.match(text(), /503/)
   assert.equal(panel.root.findByProps({ className: 'ps-diagnostics' }).type, 'section')
   const resultRow = report()
-  assert.ok(button('系统代理'))
+  assert.equal(button('系统代理'), undefined)
   assert.doesNotMatch(text(), /Windows|Ubuntu|Linux/)
-  assert.ok(button('自定义地址'))
-  await click(button('自定义地址'))
+  assert.equal(button('自定义地址'), undefined)
   await edit(input({ placeholder: '127.0.0.1:7890' }), 'socks://localhost')
   await click(button('保存并应用'))
-  assert.equal(snapshot.value.mode, 'system')
+  assert.equal(snapshot.value.customUrl, '')
   await edit(input({ placeholder: '127.0.0.1:7890' }), '127.0.0.1:7890')
   await edit(input({ placeholder: 'example.com, internal.test:8443' }), '192.168.0.*,127.0.0.1,localhost,192.168.1.*')
-  await click(button('测试代理'))
-  assert.equal(sent.customUrl, '127.0.0.1:7890')
+  await click(button('测试地址'))
+  assert.equal(sent.previewUrl, '127.0.0.1:7890')
   assert.equal(sent.compare, false)
   assert.deepEqual(line(), ['连通'])
   assert.match(text(), /直连/)
   assert.doesNotMatch(text(), /HTTP 200|90 ms/)
-  assert.equal(snapshot.value.mode, 'system')
+  assert.equal(snapshot.value.customUrl, '')
   await click(button('＋ 添加规则'))
   await edit(input({ placeholder: 'deepseek-account' }), 'test')
   fail = false
@@ -107,14 +106,15 @@ try {
   assert.match(text(), /当前走代理/)
   applied = true
   via = { status: 401, ms: 45 }
-  await click(button('测试代理'))
+  await click(button('测试连接'))
   assert.equal(report().findByProps({ className: 'ps-ok' }).children[0], '连通')
   assert.doesNotMatch(text(), /HTTP 401|45 ms|鉴权/)
   await edit(input({ value: 'https://api.deepseek.com' }), 'https://www.google.com/path?q=private')
   const compare = panel.root.findByProps({ className: 'ps-compare' }).findByType('input')
   await act(async () => compare.props.onChange({ target: { checked: true } }))
-  await click(button('测试代理'))
+  await click(button('测试连接'))
   assert.equal(sent.compare, true)
+  assert.equal(sent.previewUrl, undefined)
   assert.equal(sent.origin, 'https://www.google.com')
   assert.deepEqual(line(), ['连通', '不通'])
   assert.equal(report().findByProps({ className: 'ps-fail' }).children[0], '不通')
@@ -122,9 +122,9 @@ try {
   waitForProbe = gate.promise
   via = { error: '连接超时' }
   let running
-  await act(async () => { running = button('测试代理').props.onClick() })
+  await act(async () => { running = button('测试连接').props.onClick() })
   assert.equal(report(), resultRow)
-  assert.equal(button('测试代理').props['aria-disabled'], true)
+  assert.equal(button('测试连接').props['aria-disabled'], true)
   await act(async () => { gate.resolve(); await running })
   assert.equal(report(), resultRow)
   assert.deepEqual(line(), ['不通', '不通'])

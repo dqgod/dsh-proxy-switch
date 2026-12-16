@@ -25,7 +25,7 @@ async function start() {
   const capture = chunk => { output = (output + chunk).slice(-10000) }
   child.stdout.on('data', capture)
   child.stderr.on('data', capture)
-  for (let i = 0; i < 300; i++) {
+  for (let i = 0; i < 900; i++) {
     await sleep(100)
     const address = output.match(/http:\/\/127\.0\.0\.1:\d+\/\?[^\s\x1b]+/)
     if (address) {
@@ -111,13 +111,18 @@ try {
       cpSync(join(import.meta.dirname, '..', name), join(target, name), { recursive: true })
   }
 
+  // 模拟旧版保存过来源字段的 profile。
+  writeFileSync(join(profile, 'cordis.patch.yml'),
+    '- id: dsh-proxy-switch\n  name: "@dqgod/dsh-proxy-switch"\n  config:\n    mode: system\n    customUrl: "127.0.0.1:17890"\n')
   let api = await start()
   const original = await api.describe()
+  assert.equal(original.value.customUrl, '127.0.0.1:17890')
+  assert.equal('mode' in original.value, false)
   assert.equal(original.value.enabled, false)
   assert.equal((await api.status()).state, 'off')
   console.log('PASS 原生配置读取、状态接口和未登录拒绝')
   const saved = await api.mutate(original.revision, {
-    enabled: true, mode: 'custom', customUrl: '127.0.0.1:17890',
+    enabled: true, customUrl: '127.0.0.1:17890',
     noProxy: 'example.net,192.168.0.*,127.0.0.1,localhost,192.168.1.*',
     providers: [{ provider: 'test-provider', mode: 'direct', url: '' }],
   })
@@ -128,10 +133,11 @@ try {
   assert.equal((await api.status('http://192.168.0.42')).proxied, false)
   assert.equal((await api.status('http://192.168.1.255')).proxied, false)
   assert.equal((await api.status('http://192.168.10.1')).proxied, true)
-  const probe = await api.probe({ origin: 'https://example.invalid', mode: 'custom', customUrl: '127.0.0.1:17890' })
+  const probe = await api.probe({ origin: 'https://example.invalid' })
   assert.equal(probe.status, 200)
   const measured = await probe.json()
-  assert.equal(measured.applied, true)
+  assert.equal(measured.proxied, true)
+  assert.equal(measured.preview, false)
   assert.ok(measured.via.error, '代理失败必须独立于路由判定')
   assert.equal(measured.direct, undefined)
   assert.equal((await api.mutate(original.revision, { enabled: false })).ok, false)
@@ -147,26 +153,24 @@ try {
   console.log('PASS 重启恢复与关闭回滚')
   if (process.platform === 'linux') {
     await stop()
-    env.HTTPS_PROXY = 'http://127.0.0.1:17891'
+    env.http_proxy = 'http://127.0.0.1:17892'
     env.NO_PROXY = 'localhost,127.0.0.1,skip.test'
     api = await start()
     const change = async patch => {
       const saved = await api.mutate((await api.describe()).revision, patch)
       assert.ok(saved.ok, saved.error?.message)
     }
-    await change({ enabled: true, mode: 'custom' })
-    assert.equal((await api.status()).https, 'http://127.0.0.1:17890')
-    await change({ mode: 'system' })
-    const system = await api.status()
-    assert.equal(system.state, 'active')
-    assert.equal(system.https, env.HTTPS_PROXY)
+    assert.equal((await api.status()).proxied, true)
     assert.equal((await api.status('https://skip.test')).proxied, false)
+    await change({ enabled: true })
+    assert.equal((await api.status()).url, 'http://127.0.0.1:17890')
+    assert.equal((await api.status('https://skip.test')).proxied, true)
     assert.equal((await api.status('https://example.net')).proxied, false)
-    assert.equal((await api.status('https://example.org')).proxied, true)
     await change({ enabled: false })
     assert.equal((await api.status()).state, 'off')
-    assert.equal((await api.status()).proxied, true)
-    console.log('PASS 服务启动代理、模式切换、直连名单合并与启动策略恢复')
+    assert.equal((await api.status('https://example.net')).proxied, true)
+    assert.equal((await api.status('https://skip.test')).proxied, false)
+    console.log('PASS 自定义代理关闭后恢复启动时的 http_proxy 和 NO_PROXY')
   }
 } finally {
   await stop()
