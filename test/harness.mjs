@@ -12,7 +12,7 @@ const cli = resolve(process.argv[2])
 const Schema = createRequire(cli)('@deepseek-ai/schemastery')
 const home = mkdtempSync(join(tmpdir(), 'dsh-switch-check-'))
 const env = { ...process.env, DSH_HOME: home, NO_PROXY: 'localhost,127.0.0.1' }
-for (const key of Object.keys(env)) if (/^(http|https|all)_proxy$/i.test(key)) delete env[key]
+for (const key of Object.keys(env)) if (/^(http|https|all)_proxy$/i.test(key) || key === 'no_proxy') delete env[key]
 const id = 'dsh-proxy-switch'
 const pkg = '@dqgod/' + id
 const profile = join(home, 'profiles/web')
@@ -145,6 +145,29 @@ try {
   assert.equal((await api.mutate(reread.revision, { enabled: false })).ok, true)
   assert.equal((await api.status()).proxied, false)
   console.log('PASS 重启恢复与关闭回滚')
+  if (process.platform === 'linux') {
+    await stop()
+    env.HTTPS_PROXY = 'http://127.0.0.1:17891'
+    env.NO_PROXY = 'localhost,127.0.0.1,skip.test'
+    api = await start()
+    const change = async patch => {
+      const saved = await api.mutate((await api.describe()).revision, patch)
+      assert.ok(saved.ok, saved.error?.message)
+    }
+    await change({ enabled: true, mode: 'custom' })
+    assert.equal((await api.status()).https, 'http://127.0.0.1:17890')
+    await change({ mode: 'system' })
+    const system = await api.status()
+    assert.equal(system.state, 'active')
+    assert.equal(system.https, env.HTTPS_PROXY)
+    assert.equal((await api.status('https://skip.test')).proxied, false)
+    assert.equal((await api.status('https://example.net')).proxied, false)
+    assert.equal((await api.status('https://example.org')).proxied, true)
+    await change({ enabled: false })
+    assert.equal((await api.status()).state, 'off')
+    assert.equal((await api.status()).proxied, true)
+    console.log('PASS 服务启动代理、模式切换、直连名单合并与启动策略恢复')
+  }
 } finally {
   await stop()
   rmSync(home, { recursive: true, force: true, maxRetries: 3 })

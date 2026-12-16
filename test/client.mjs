@@ -73,6 +73,8 @@ try {
   assert.match(text(), /503/)
   assert.equal(panel.root.findByProps({ className: 'ps-diagnostics' }).type, 'section')
   const resultRow = report()
+  assert.ok(button('系统代理'))
+  assert.doesNotMatch(text(), /Windows|Ubuntu|Linux/)
   assert.ok(button('自定义地址'))
   await click(button('自定义地址'))
   await edit(input({ placeholder: '127.0.0.1:7890' }), 'socks://localhost')
