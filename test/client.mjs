@@ -31,7 +31,14 @@ function publish(value) {
   for (const fn of [...listeners]) fn()
 }
 let fail = true
-globalThis.fetch = async url => {
+let sent
+globalThis.fetch = async (url, options) => {
+  if (url.pathname.endsWith('/probe')) {
+    assert.equal(options.method, 'POST')
+    sent = JSON.parse(options.body)
+    return Response.json({ state: 'off', applied: false, proxied: false, proxy: sent.customUrl,
+      via: { status: 200, ms: 90 }, direct: sent.compare ? { error: '连接被重置', ms: 150 } : undefined })
+  }
   assert.equal(url.pathname, '/harness/api/dsh-proxy-switch/status')
   return fail ? new Response(null, { status: 503 }) :
     Response.json({ state: 'active', http: 'http://local', https: 'http://local', proxied: true })
@@ -64,11 +71,19 @@ try {
   await click(button('保存并应用'))
   assert.equal(snapshot.value.mode, 'system')
   await edit(input({ placeholder: '127.0.0.1:7890' }), '127.0.0.1:7890')
+  await edit(input({ placeholder: 'example.com, internal.test:8443' }), '192.168.0.*,127.0.0.1,localhost,192.168.1.*')
+  await click(button('测试代理'))
+  assert.equal(sent.customUrl, '127.0.0.1:7890')
+  assert.equal(sent.compare, false)
+  assert.match(text(), /代理可用，当前未用于此站/)
+  assert.match(text(), /HTTP 200/)
+  assert.equal(snapshot.value.mode, 'system')
   await click(button('＋ 添加规则'))
   await edit(input({ placeholder: 'deepseek-account' }), 'test')
   fail = false
   await click(button('保存并应用'))
   assert.equal(snapshot.value.customUrl, '127.0.0.1:7890')
+  assert.equal(snapshot.value.noProxy, '192.168.0.*,127.0.0.1,localhost,192.168.1.*')
   assert.equal(snapshot.value.providers[0].provider, 'test')
   await click(header.root.findByType('button'))
   assert.equal(input({ role: 'switch' }).props.checked, true)
@@ -77,8 +92,15 @@ try {
   assert.ok(button('保存并应用').props.disabled)
   await click(button('重新载入'))
   assert.ok(button('删除'))
-  await click(button('检查'))
+  await click(button('查看路由'))
   assert.match(text(), /api.deepseek.com 走代理/)
+  await edit(input({ value: 'https://api.deepseek.com' }), 'https://www.google.com/path?q=private')
+  const compare = panel.root.findByProps({ className: 'ps-compare' }).findByType('input')
+  await act(async () => compare.props.onChange({ target: { checked: true } }))
+  await click(button('测试代理'))
+  assert.equal(sent.compare, true)
+  assert.equal(sent.origin, 'https://www.google.com')
+  assert.match(text(), /连接被重置/)
   console.log('PASS 配置独立显示、校验、分流编辑、共享开关、并发冲突和路由检查')
 } finally {
   await act(async () => { panel?.unmount(); header?.unmount() })

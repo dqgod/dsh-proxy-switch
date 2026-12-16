@@ -5,12 +5,13 @@ import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import assert from 'node:assert/strict'
 import { createRouter } from '../lib/routes.js'
+import { probeHandler } from '../lib/probe.js'
 
 const fromHost = createRequire(resolve(process.argv[2]))
 const { installProxyFromEnvironment, createRouteDispatcher, proxyRouteFor } =
   fromHost('@deepseek-ai/dsh-http-proxy')
-const { getGlobalDispatcher, setGlobalDispatcher } =
-  createRequire(fromHost.resolve('@deepseek-ai/dsh-http-proxy'))('undici')
+const undici = createRequire(fromHost.resolve('@deepseek-ai/dsh-http-proxy'))('undici')
+const { getGlobalDispatcher, setGlobalDispatcher } = undici
 
 async function proxy() {
   const requests = []
@@ -62,7 +63,27 @@ try {
   ])
   assert.deepEqual(special.requests, ['special.invalid:443'])
   assert.deepEqual(main.requests, ['default.invalid:443'])
+  const handle = probeHandler({
+    transport: () => undici, routeFor: proxyRouteFor, runtime: router.status,
+    readSystem: async () => ({ https: special.url }),
+  })
+  async function check(mode) {
+    const request = new Request('http://localhost/api/dsh-proxy-switch/probe', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ mode, origin: 'https://test.invalid', customUrl: main.url }),
+    })
+    return (await handle(request)).json()
+  }
+  const active = await check('custom')
+  assert.equal(active.applied, true)
+  assert.match(active.via.error, /403/)
+  assert.equal(main.requests.at(-1), 'test.invalid:443')
+  assert.equal((await check('system')).applied, false)
+  assert.equal(special.requests.at(-1), 'test.invalid:443')
+  assert.equal(getGlobalDispatcher(), installed)
   await router.refresh({ enabled: false })
+  assert.equal((await check('custom')).applied, false)
+  assert.equal(main.requests.length, 3)
   assert.equal(getGlobalDispatcher(), original)
   assert.equal(process.env.HTTPS_PROXY, previous)
   console.log('PASS 并发模型分流、全局代理、直连、幂等更新和环境恢复')

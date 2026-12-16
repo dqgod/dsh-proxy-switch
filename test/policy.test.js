@@ -48,6 +48,15 @@ test('自定义模式不合并系统直连规则，支持按提供商分流', ()
   assert.deepEqual(environment(p.http, p.https, p.bypass).get('HTTPS_PROXY'), { value: 'http://test:99' })
 })
 
+test('末段通配符完整覆盖两个局域网网段，保持边界和去重', () => {
+  const hosts = bypassList('192.168.0.*,127.0.0.1,localhost,192.168.1.*,192.168.0.1').split(',')
+  assert.equal(hosts.length, 514)
+  assert.ok(hosts.includes('192.168.0.0') && hosts.includes('192.168.1.255'))
+  assert.ok(!hosts.includes('192.168.10.1') && !hosts.includes('192.168.2.1'))
+  assert.throws(() => bypassList('192.168.999.*'))
+  assert.throws(() => bypassList('192.168.1.*,192.168.2.*,192.168.3.*,192.168.4.*,192.168.5.*'))
+})
+
 test('名单去重，拒绝 CIDR、重复提供商和空白 ID', () => {
   assert.equal(bypassList('ABC; abc，*.d.test:123\n[::1]'), 'abc,*.d.test:123,[::1]')
   assert.throws(() => bypassList('10.0.0.0/8'))

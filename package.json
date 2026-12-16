@@ -1,7 +1,7 @@
 {
   "name": "@dqgod/dsh-proxy-switch",
-  "version": "0.1.0",
-  "description": "DeepSeek Harness 0.3 代理切换、模型提供商分流与路由检查",
+  "version": "0.2.0",
+  "description": "DeepSeek Harness 0.3 代理切换、模型分流、局域网直连与 HTTPS 连通性检测",
   "license": "MIT",
   "repository": "github:dqgod/dsh-proxy-switch",
   "keywords": ["deepseek-harness", "dsh-plugin", "proxy"],

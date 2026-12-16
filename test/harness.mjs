@@ -73,7 +73,11 @@ async function start() {
       })
       const anonymous = await fetch(url.origin + '/api/' + id + '/status')
       assert.equal(anonymous.status, 401)
-      return { describe, mutate, status }
+      const probe = (params) => send(id + '/probe', { method: 'POST', body: JSON.stringify(params) })
+      const denied = await fetch(url.origin + '/api/' + id + '/probe', { method: 'POST' })
+      assert.equal(denied.status, 401)
+      assert.equal((await probe({ origin: 'https://localhost' })).status, 400)
+      return { describe, mutate, status, probe }
     }
     if (child.exitCode !== null) break
   }
@@ -113,18 +117,29 @@ try {
   assert.equal((await api.status()).state, 'off')
   console.log('PASS 原生配置读取、状态接口和未登录拒绝')
   const saved = await api.mutate(original.revision, {
-    enabled: true, mode: 'custom', customUrl: '127.0.0.1:17890', noProxy: 'example.net',
+    enabled: true, mode: 'custom', customUrl: '127.0.0.1:17890',
+    noProxy: 'example.net,192.168.0.*,127.0.0.1,localhost,192.168.1.*',
     providers: [{ provider: 'test-provider', mode: 'direct', url: '' }],
   })
   assert.ok(saved.ok, saved.error?.message)
   assert.equal((await api.status()).proxied, true)
   assert.equal((await api.status('https://api.example.net')).proxied, false)
   assert.equal((await api.status('http://127.0.0.1')).proxied, false)
+  assert.equal((await api.status('http://192.168.0.42')).proxied, false)
+  assert.equal((await api.status('http://192.168.1.255')).proxied, false)
+  assert.equal((await api.status('http://192.168.10.1')).proxied, true)
+  const probe = await api.probe({ origin: 'https://example.invalid', mode: 'custom', customUrl: '127.0.0.1:17890' })
+  assert.equal(probe.status, 200)
+  const measured = await probe.json()
+  assert.equal(measured.applied, true)
+  assert.ok(measured.via.error, '代理失败必须独立于路由判定')
+  assert.equal(measured.direct, undefined)
   assert.equal((await api.mutate(original.revision, { enabled: false })).ok, false)
   console.log('PASS 修改即时生效、域名直连、回环直连、拒绝旧版本写入')
   await stop()
   api = await start()
   const reread = await api.describe()
+  assert.ok(reread.value.noProxy.includes('192.168.0.*'))
   assert.equal(reread.value.providers[0].provider, 'test-provider')
   assert.equal((await api.status()).proxied, true)
   assert.equal((await api.mutate(reread.revision, { enabled: false })).ok, true)
